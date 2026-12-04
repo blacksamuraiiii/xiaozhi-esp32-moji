@@ -33,6 +33,7 @@ set(SOURCES "audio/audio_codec.cc"
             "protocols/text_glyph_payload.cc"
             "protocols/mqtt_protocol.cc"
             "protocols/websocket_protocol.cc"
+            "protocols/serial_protocol.cc"
             "mcp_server.cc"
             "mcp_tools.cc"
             "system_info.cc"
@@ -704,7 +705,9 @@ elseif(CONFIG_BOARD_TYPE_MOVECALL_MOJI_ESP32S3)
     set(BOARD_DIR "movecall/moji-esp32s3")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
     set(BUILTIN_ICON_FONT font_material_symbols_20_4)
-    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
+    # 28 animated faces that line up with xiaozhi's EMOJI_MAP plus the status faces;
+    # the artwork lives in main/assets/emoji/emoji-xiaozhi so a fullclean keeps it.
+    set(DEFAULT_EMOJI_COLLECTION emoji-xiaozhi)
 elseif(CONFIG_BOARD_TYPE_MOVECALL_MOJI2_ESP32C5)
     set(BOARD_DIR "movecall/moji2-esp32c5")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_20_4)
@@ -1437,7 +1440,12 @@ function(build_default_assets_bin)
         file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
             "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
         )
-        list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${DEFAULT_EMOJI_FILES})
+        # Project-local collections (main/assets/emoji/<name>) are resolved by the script;
+        # list them as dependencies too so editing a face rebuilds assets.bin.
+        file(GLOB LOCAL_EMOJI_FILES CONFIGURE_DEPENDS
+            "${PROJECT_DIR}/main/assets/emoji/${DEFAULT_EMOJI_COLLECTION}/*"
+        )
+        list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${DEFAULT_EMOJI_FILES} ${LOCAL_EMOJI_FILES})
     endif()
 
     # Add default assets extra files if defined

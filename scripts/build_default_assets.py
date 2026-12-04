@@ -876,6 +876,13 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
             print("Warning: project_root not provided, cannot locate otto-gif collection")
             return None
     
+    # Project-local collections first: artwork that lives in this repo must survive
+    # `idf.py fullclean`, and managed components are wiped on every clean.
+    if project_root:
+        local_path = os.path.join(project_root, 'main', 'assets', 'emoji', default_emoji_collection)
+        if os.path.exists(local_path):
+            return local_path
+
     # Try PNG emoji collections first.
     emoji_path = os.path.join(noto_fonts_path, 'png', default_emoji_collection)
     if os.path.exists(emoji_path):

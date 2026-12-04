@@ -1,0 +1,89 @@
+#ifndef SERIAL_PROTOCOL_H
+#define SERIAL_PROTOCOL_H
+
+#include "protocol.h"
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/event_groups.h>
+#include <freertos/task.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#define SERIAL_PROTOCOL_SERVER_HELLO_EVENT (1 << 0)
+
+/**
+ * USB Serial/JTAG transport: the same SLIP framing the PC-side relay already speaks.
+ *
+ *   frame = 0xC0 | type | payload | 0xC0
+ *   inside the payload: 0xC0 -> 0xDB 0xDC, 0xDB -> 0xDB 0xDD
+ *
+ *   0x01 text       UTF-8 JSON, both directions (server messages / device messages)
+ *   0x02 binary     one raw Opus packet, both directions
+ *   0x03 close      no payload
+ *   0x04 ping       no payload
+ *   0x05 hello      {"v":1,"path":"/xiaozhi/v1/","device-id":"<mac>"} device -> relay
+ *   0x06 hello_ack  {"ok":1} or {"ok":0,"err":"..."} relay -> device
+ *
+ * Everything above the link layer (hello JSON, tts, listen, llm, MCP) is byte-for-byte
+ * the WebSocket protocol, so the relay can forward frames to xiaozhi-server unchanged.
+ */
+class SerialProtocol : public Protocol {
+public:
+    SerialProtocol();
+    ~SerialProtocol() override;
+
+    bool Start() override;
+    bool SendAudio(std::unique_ptr<AudioStreamPacket> packet) override;
+    bool OpenAudioChannel() override;
+    void CloseAudioChannel(bool send_goodbye = true) override;
+    bool IsAudioChannelOpened() const override;
+    void ProcessPending() override;
+
+private:
+    static constexpr uint8_t kTypeText = 0x01;
+    static constexpr uint8_t kTypeBinary = 0x02;
+    static constexpr uint8_t kTypeClose = 0x03;
+    static constexpr uint8_t kTypePing = 0x04;
+    static constexpr uint8_t kTypeHello = 0x05;
+    static constexpr uint8_t kTypeHelloAck = 0x06;
+
+    static constexpr size_t kMaxFrame = 16 * 1024;
+    static constexpr int kHelloAckTimeoutMs = 30000;
+    static constexpr int kServerHelloTimeoutMs = 10000;
+
+    EventGroupHandle_t event_group_handle_ = nullptr;
+
+    std::mutex write_mutex_;
+    std::atomic<bool> driver_owned_{false};
+    std::atomic<bool> running_{false};
+    std::atomic<bool> channel_open_{false};
+    std::atomic<bool> link_ack_{false};
+    TaskHandle_t read_task_ = nullptr;
+
+    bool SendText(const std::string& text) override;
+    std::string GetHelloMessage();
+    std::string GetLinkHelloMessage();
+    void ParseServerHello(const cJSON* root);
+
+    bool WriteFrame(uint8_t type, const uint8_t* payload, size_t length);
+    bool WriteFrame(uint8_t type, const std::string& payload);
+
+    void ReadLoop();
+    void Feed(const uint8_t* data, size_t length);
+    void HandleFrame(uint8_t type, const uint8_t* payload, size_t length);
+    void ResetDecoder();
+
+    bool in_frame_ = false;
+    bool escaped_ = false;
+    bool overflow_ = false;
+    uint8_t frame_type_ = 0;
+    std::vector<uint8_t> frame_payload_;
+};
+
+#endif  // SERIAL_PROTOCOL_H

@@ -61,6 +61,9 @@ bool Ota::IsValidUrl(std::string_view url) {
 }
 
 Ota::Ota() {
+    // CheckVersion() sets this too, but a serial-only build never reaches it and the
+    // startup banner still wants a version string.
+    current_version_ = esp_app_get_description()->version;
 #ifdef ESP_EFUSE_BLOCK_USR_DATA
     // USER_DATA may contain board metadata instead of a textual serial number.
     uint8_t serial_number[32] = {0};

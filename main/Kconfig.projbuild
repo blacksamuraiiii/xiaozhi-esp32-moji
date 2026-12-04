@@ -1121,6 +1121,17 @@ config AUDIO_DEBUG_UDP_SERVER
     help
         UDP server address, format: IP:PORT, used to receive audio debugging data
 
+config USE_SERIAL_PROTOCOL
+    bool "Use the USB serial protocol instead of Wi-Fi"
+    default n
+    help
+        Talk to the xiaozhi server through a SLIP-framed USB Serial/JTAG link
+        (the PC-side relay forwards the frames to the server over WebSocket).
+        Wi-Fi is neither initialized nor required in this mode, so OTA and
+        assets download are unavailable; the firmware is updated over USB.
+        Only meaningful for boards whose USB port is the native ESP32-S3
+        USB Serial/JTAG controller.
+
 config RECEIVE_CUSTOM_MESSAGE
     bool "Enable Custom Message Reception"
     default n

@@ -7,6 +7,7 @@
 #include "display.h"
 #include "mcp_server.h"
 #include "mqtt_protocol.h"
+#include "serial_protocol.h"
 #include "settings.h"
 #include "system_info.h"
 #include "text_glyph_payload.h"
@@ -401,8 +402,14 @@ void Application::ActivationTask() {
     // Check for new assets version
     CheckAssetsVersion();
 
+#if CONFIG_USE_SERIAL_PROTOCOL
+    // No Wi-Fi in serial mode: there is no server to ask for a firmware or assets
+    // version, and the board is reflashed over USB.
+    ESP_LOGI(TAG, "Serial protocol build: skipping the version check");
+#else
     // Check for new firmware version
     CheckNewVersion();
+#endif
 
     // Initialize the protocol
     InitializeProtocol();
@@ -574,6 +581,10 @@ void Application::InitializeProtocol() {
 
     display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
 
+#if CONFIG_USE_SERIAL_PROTOCOL
+    ESP_LOGI(TAG, "Using the USB serial transport");
+    protocol_ = std::make_unique<SerialProtocol>();
+#else
     if (ota_->HasMqttConfig()) {
         protocol_ = std::make_unique<MqttProtocol>();
     } else if (ota_->HasWebsocketConfig()) {
@@ -582,6 +593,7 @@ void Application::InitializeProtocol() {
         ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
         protocol_ = std::make_unique<MqttProtocol>();
     }
+#endif
 
     protocol_->OnConnected([this]() { DismissAlert(); });
 

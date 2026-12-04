@@ -51,6 +51,13 @@ std::string WifiBoard::GetBoardType() {
 }
 
 void WifiBoard::StartNetwork() {
+#if CONFIG_USE_SERIAL_PROTOCOL
+    // The USB serial transport never brings Wi-Fi up. Report a connected network once so
+    // the activation task runs, the protocol is created and the device leaves "starting".
+    ESP_LOGI(TAG, "Serial protocol build: Wi-Fi is not started");
+    OnNetworkEvent(NetworkEvent::Connected, "USB");
+    return;
+#endif
     auto& wifi_manager = WifiManager::GetInstance();
 
     // Initialize WiFi manager
@@ -193,6 +200,10 @@ void WifiBoard::StartWifiConfigMode() {
 }
 
 void WifiBoard::EnterWifiConfigMode() {
+#if CONFIG_USE_SERIAL_PROTOCOL
+    ESP_LOGW(TAG, "Wi-Fi configuration is disabled in the serial protocol build");
+    return;
+#endif
     ESP_LOGI(TAG, "EnterWifiConfigMode called");
     GetDisplay()->ShowNotification(Lang::Strings::ENTERING_WIFI_CONFIG_MODE);
 
@@ -244,6 +255,9 @@ NetworkInterface* WifiBoard::GetNetwork() {
 }
 
 const char* WifiBoard::GetNetworkStateIcon() {
+#if CONFIG_USE_SERIAL_PROTOCOL
+    return MATERIAL_SYMBOLS_WIFI_OFF;  // the USB link carries the traffic, not Wi-Fi
+#endif
     auto& wifi = WifiManager::GetInstance();
 
     if (wifi.IsConfigMode()) {
@@ -280,6 +294,10 @@ std::string WifiBoard::GetBoardJson() {
 }
 
 void WifiBoard::SetPowerSaveLevel(PowerSaveLevel level) {
+#if CONFIG_USE_SERIAL_PROTOCOL
+    (void)level;  // Wi-Fi radio is off; nothing to tune
+    return;
+#endif
     WifiPowerSaveLevel wifi_level;
     switch (level) {
         case PowerSaveLevel::LOW_POWER:
