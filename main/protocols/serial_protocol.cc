@@ -85,6 +85,12 @@ bool SerialProtocol::Start() {
     }
 
     ESP_LOGI(TAG, "serial protocol started");
+
+    // Announce the link at boot instead of waiting for the first wake word. Reminders
+    // are pushed to a device that already holds a session; without this the board is
+    // only registered while someone is talking to it.
+    last_hello_ = std::chrono::steady_clock::now();
+    WriteFrame(kTypeHello, GetLinkHelloMessage());
     return true;
 }
 
@@ -292,6 +298,16 @@ void SerialProtocol::ReadLoop() {
         if (n > 0) {
             Feed(buffer, static_cast<size_t>(n));
         }
+
+        // The relay may start after the board, or restart after a crash: repeat the link
+        // hello until something acknowledges it.
+        if (!link_ack_ && !channel_open_) {
+            auto now = std::chrono::steady_clock::now();
+            if (now - last_hello_ >= std::chrono::milliseconds(kLinkHelloRetryMs)) {
+                last_hello_ = now;
+                WriteFrame(kTypeHello, GetLinkHelloMessage());
+            }
+        }
     }
 }
 
@@ -406,6 +422,9 @@ void SerialProtocol::HandleFrame(uint8_t type, const uint8_t* payload, size_t le
         case kTypeClose: {
             ESP_LOGW(TAG, "relay closed the link");
             channel_open_ = false;
+            // The relay dropped the websocket: announce again so it can redial.
+            link_ack_ = false;
+            last_hello_ = std::chrono::steady_clock::now();
             if (on_audio_channel_closed_ != nullptr) {
                 on_audio_channel_closed_();
             }

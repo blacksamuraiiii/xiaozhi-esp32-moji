@@ -56,6 +56,7 @@ private:
     static constexpr size_t kMaxFrame = 16 * 1024;
     static constexpr int kHelloAckTimeoutMs = 30000;
     static constexpr int kServerHelloTimeoutMs = 10000;
+    static constexpr int kLinkHelloRetryMs = 5000;
 
     EventGroupHandle_t event_group_handle_ = nullptr;
 
@@ -64,6 +65,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> channel_open_{false};
     std::atomic<bool> link_ack_{false};
+    std::chrono::steady_clock::time_point last_hello_{};
     TaskHandle_t read_task_ = nullptr;
 
     bool SendText(const std::string& text) override;
