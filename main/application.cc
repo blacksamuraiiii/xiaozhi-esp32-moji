@@ -301,18 +301,29 @@ void Application::Run() {
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
 
-            // Idle face rotation: after half a minute of idle, cycle a few livelier
-            // faces so the panel reads as alive on the desk (always USB powered).
+            // Idle face arc, ported from the old gadget firmware (app.cpp kIdleLookMs/
+            // kBoredAfterMs/kSleepingAfterMs): a calm face every 20 s while idle, the
+            // half-closed look after one full pool cycle, sleeping at 3 minutes. The
+            // board is USB powered, so liveliness beats power saving.
             // clock_ticks_ resets on every state change, so this counts idle seconds.
-            if (GetDeviceState() == kDeviceStateIdle &&
-                (clock_ticks_ == 30 || (clock_ticks_ > 30 && (clock_ticks_ - 30) % 15 == 0))) {
+            if (GetDeviceState() == kDeviceStateIdle) {
+                static constexpr int kIdleLookSec = 20;         // a new calm face this often
+                static constexpr int kBoredAfterSec = 120;      // one full pool cycle first
+                static constexpr int kSleepingAfterSec = 180;    // 3 minutes -> sleepy
                 static const char* kIdleFaces[] = {
-                    "relaxed", "cool", "funny", "winking", "bored", "sleepy",
+                    "relaxed", "cool", "funny", "winking", "hi", "laughing",
                 };
+                constexpr int kPoolSize = (int)(sizeof(kIdleFaces) / sizeof(kIdleFaces[0]));
                 static int idle_face_index = 0;
-                display->SetEmotion(kIdleFaces[idle_face_index]);
-                idle_face_index = (idle_face_index + 1) %
-                                  (int)(sizeof(kIdleFaces) / sizeof(kIdleFaces[0]));
+                if (clock_ticks_ == kSleepingAfterSec) {
+                    display->SetEmotion("sleepy");
+                } else if (clock_ticks_ == kBoredAfterSec) {
+                    display->SetEmotion("bored");
+                } else if (clock_ticks_ > 0 && clock_ticks_ < kBoredAfterSec &&
+                           clock_ticks_ % kIdleLookSec == 0) {
+                    display->SetEmotion(kIdleFaces[idle_face_index]);
+                    idle_face_index = (idle_face_index + 1) % kPoolSize;
+                }
             }
 
             // Print debug info every 10 seconds
