@@ -16,7 +16,8 @@
 #include <string>
 #include <vector>
 
-#define SERIAL_PROTOCOL_SERVER_HELLO_EVENT (1 << 0)
+#define SERIAL_PROTOCOL_LINK_ACK_EVENT (1 << 0)
+#define SERIAL_PROTOCOL_SERVER_HELLO_EVENT (1 << 1)
 
 /**
  * USB Serial/JTAG transport: the same SLIP framing the PC-side relay already speaks.
@@ -55,7 +56,9 @@ private:
     static constexpr uint8_t kTypeHelloAck = 0x06;
 
     static constexpr size_t kMaxFrame = 16 * 1024;
-    static constexpr int kHelloAckTimeoutMs = 30000;
+    // 10 s, aligned with the WebSocket transport: ReadLoop re-sends the link hello every
+    // 5 s, so waiting longer on the main task only freezes the UI (review M-3).
+    static constexpr int kHelloAckTimeoutMs = 10000;
     static constexpr int kServerHelloTimeoutMs = 10000;
     static constexpr int kLinkHelloRetryMs = 5000;
 
@@ -74,6 +77,13 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> channel_open_{false};
     std::atomic<bool> link_ack_{false};
+    // Only accept a server hello inside the window opened by OpenAudioChannel, the way
+    // the MQTT transport does: a late or duplicated hello otherwise looks like an ack.
+    std::atomic<bool> awaiting_hello_{false};
+    // Suppress ReadLoop's 5 s hello replay while OpenAudioChannel owns the handshake,
+    // otherwise the relay redials once per replay (review m-7).
+    std::atomic<bool> open_in_progress_{false};
+    uint32_t audio_drop_count_ = 0;
     std::chrono::steady_clock::time_point last_hello_{};
     TaskHandle_t read_task_ = nullptr;
 

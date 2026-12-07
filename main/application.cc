@@ -151,7 +151,13 @@ void Application::Initialize() {
             case NetworkEvent::Connected: {
                 std::string msg = Lang::Strings::CONNECTED_TO;
                 msg += data;
+#if CONFIG_USE_SERIAL_PROTOCOL
+                // The round screen hides every text panel on purpose; the fake "Connected
+                // to USB" banner would be the only text left on screen (review m-9).
+                (void)msg;
+#else
                 display->ShowNotification(msg.c_str(), 30000);
+#endif
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_CONNECTED);
                 break;
             }
@@ -797,7 +803,12 @@ void Application::InitializeProtocol() {
         }
     });
 
-    protocol_->Start();
+    if (!protocol_->Start()) {
+        // The transport reports the error itself (SetError); log it here so a failed
+        // driver install is visible at boot instead of surfacing as a 10 s hang on the
+        // first wake word (review m-5).
+        ESP_LOGE(TAG, "protocol transport failed to start");
+    }
 }
 
 void Application::ShowActivationCode(const std::string& code, const std::string& message) {

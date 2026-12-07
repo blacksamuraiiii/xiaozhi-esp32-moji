@@ -54,6 +54,8 @@ void WifiBoard::StartNetwork() {
 #if CONFIG_USE_SERIAL_PROTOCOL
     // The USB serial transport never brings Wi-Fi up. Report a connected network once so
     // the activation task runs, the protocol is created and the device leaves "starting".
+    // Side effects to remember: MAIN_EVENT_NETWORK_CONNECTED is set and (outside serial
+    // builds) the Connected branch shows a 30 s banner; serial builds skip the banner.
     ESP_LOGI(TAG, "Serial protocol build: Wi-Fi is not started");
     OnNetworkEvent(NetworkEvent::Connected, "USB");
     return;
@@ -277,6 +279,14 @@ const char* WifiBoard::GetNetworkStateIcon() {
 }
 
 std::string WifiBoard::GetBoardJson() {
+#if CONFIG_USE_SERIAL_PROTOCOL
+    // Wi-Fi is never started in a serial build; reporting an empty ssid/rssi/ip would
+    // lie to MCP get_device_info and later diagnostics (review m-8/S-4).
+    return R"({"type":")" + std::string(BOARD_TYPE) + R"(","name":")" +
+           std::string(BOARD_NAME) + R"(","manufacturer":")" +
+           std::string(BOARD_MANUFACTURER) + R"(","transport":"serial","mac":")" +
+           SystemInfo::GetMacAddress() + R"("})";
+#endif
     auto& wifi = WifiManager::GetInstance();
     std::string json = R"({"type":")" + std::string(BOARD_TYPE) + R"(",)";
     json += R"("name":")" + std::string(BOARD_NAME) + R"(",)";

@@ -40,10 +40,15 @@ SerialProtocol::SerialProtocol() {
 
 SerialProtocol::~SerialProtocol() {
     running_ = false;
+    // The reader polls at 100 ms, but a stalled WriteFrame can hold it for seconds. Wait
+    // for it to actually leave before deleting the event group it touches (review m-6).
+    for (int i = 0; i < 20 && read_task_ != nullptr; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
     if (read_task_ != nullptr) {
-        // The task polls with a 100 ms timeout, so it exits on its own.
-        vTaskDelay(pdMS_TO_TICKS(200));
-        read_task_ = nullptr;
+        // Leaking the group and the driver beats a use-after-free during teardown.
+        ESP_LOGW(TAG, "reader task did not stop; skipping teardown");
+        return;
     }
     if (driver_owned_) {
         usb_serial_jtag_driver_uninstall();
@@ -65,10 +70,14 @@ int SerialProtocol::LogVprintfHook(const char* format, va_list args) {
     if (n <= 0) {
         return n;
     }
+    // vsnprintf returns the length it *would* have written, which exceeds sizeof(text)
+    // on a long log line. Clamp before indexing, or the loop reads past the stack array
+    // and ships stack bytes (with stray 0xC0) to the relay (review M-1).
+    int len = n < (int)sizeof(text) ? n : (int)sizeof(text) - 1;
     // Match the console's ONLCR translation so the relay still sees \r\n line ends.
     char out[768];
     size_t out_len = 0;
-    for (int i = 0; i < n && out_len + 2 <= sizeof(out); ++i) {
+    for (int i = 0; i < len && out_len + 2 <= sizeof(out); ++i) {
         if (text[i] == '\n') {
             out[out_len++] = '\r';
             out[out_len++] = '\n';
@@ -98,6 +107,7 @@ bool SerialProtocol::Start() {
         esp_err_t err = usb_serial_jtag_driver_install(&config);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "usb_serial_jtag_driver_install failed: %s", esp_err_to_name(err));
+            SetError(Lang::Strings::SERVER_ERROR);
             return false;
         }
         driver_owned_ = true;
@@ -122,6 +132,7 @@ bool SerialProtocol::Start() {
         ESP_LOGE(TAG, "failed to create the serial reader task");
         running_ = false;
         read_task_ = nullptr;
+        SetError(Lang::Strings::SERVER_ERROR);
         return false;
     }
 
@@ -161,14 +172,28 @@ void SerialProtocol::CloseAudioChannel(bool send_goodbye) {
         WriteFrame(kTypeClose, nullptr, 0);
     }
     channel_open_ = false;
+    // Local close must re-arm the link hello: otherwise ReadLoop keeps quiet (it only
+    // replays while !link_ack_) and the board waits for a relay-side close echo that may
+    // never come, leaving push notifications undeliverable until the next wake word
+    // (review M-4).
+    link_ack_ = false;
+    last_hello_ = std::chrono::steady_clock::now();
 }
 
 bool SerialProtocol::OpenAudioChannel() {
     error_occurred_ = false;
     channel_open_ = false;
     link_ack_ = false;
+    // A stale session id must not leak into the new session's first messages (m-2).
+    session_id_.clear();
+    open_in_progress_ = true;
+    struct OpeningGuard {
+        std::atomic<bool>& flag;
+        ~OpeningGuard() { flag = false; }
+    } guard{open_in_progress_};
     last_incoming_time_ = std::chrono::steady_clock::now();
-    xEventGroupClearBits(event_group_handle_, SERIAL_PROTOCOL_SERVER_HELLO_EVENT);
+    xEventGroupClearBits(event_group_handle_,
+                         SERIAL_PROTOCOL_LINK_ACK_EVENT | SERIAL_PROTOCOL_SERVER_HELLO_EVENT);
 
     // Link hello: the relay dials the server only after this frame, and takes the
     // device id and path from it.
@@ -180,16 +205,15 @@ bool SerialProtocol::OpenAudioChannel() {
     }
 
     EventBits_t ack_bits =
-        xEventGroupWaitBits(event_group_handle_, SERIAL_PROTOCOL_SERVER_HELLO_EVENT, pdFALSE,
+        xEventGroupWaitBits(event_group_handle_, SERIAL_PROTOCOL_LINK_ACK_EVENT, pdTRUE,
                             pdFALSE, pdMS_TO_TICKS(kHelloAckTimeoutMs));
-    if (!(ack_bits & SERIAL_PROTOCOL_SERVER_HELLO_EVENT)) {
-        // The event is shared by the relay ack and the server hello, so reaching this
-        // point with no bit set means neither arrived.
+    if (!(ack_bits & SERIAL_PROTOCOL_LINK_ACK_EVENT)) {
+        // A separate bit from the server hello: a late hello can no longer be mistaken
+        // for the relay's ack (review m-1).
         ESP_LOGE(TAG, "no answer from the relay within %d ms", kHelloAckTimeoutMs);
         SetError(Lang::Strings::SERVER_TIMEOUT);
         return false;
     }
-    xEventGroupClearBits(event_group_handle_, SERIAL_PROTOCOL_SERVER_HELLO_EVENT);
 
     if (!link_ack_) {
         ESP_LOGE(TAG, "the relay could not reach the server");
@@ -198,8 +222,10 @@ bool SerialProtocol::OpenAudioChannel() {
     }
 
     // Protocol hello, exactly what WebsocketProtocol sends once its socket is up.
+    awaiting_hello_ = true;
     auto message = GetHelloMessage();
     if (!SendText(message)) {
+        awaiting_hello_ = false;
         return false;
     }
 
@@ -208,6 +234,7 @@ bool SerialProtocol::OpenAudioChannel() {
                             pdFALSE, pdMS_TO_TICKS(kServerHelloTimeoutMs));
     if (!(hello_bits & SERIAL_PROTOCOL_SERVER_HELLO_EVENT)) {
         ESP_LOGE(TAG, "failed to receive the server hello");
+        awaiting_hello_ = false;
         SetError(Lang::Strings::SERVER_TIMEOUT);
         return false;
     }
@@ -255,6 +282,14 @@ std::string SerialProtocol::GetHelloMessage() {
 }
 
 void SerialProtocol::ParseServerHello(const cJSON* root) {
+    // Deliberately no transport check: the hello relayed by usb_relay.py says
+    // "websocket" (it is forwarded verbatim from the server), so copying the WS
+    // transport guard would wait forever. Only session_id and audio_params matter here.
+    if (!awaiting_hello_.exchange(false)) {
+        ESP_LOGW(TAG, "unexpected server hello (no handshake in flight); ignoring");
+        return;
+    }
+
     auto session_id = cJSON_GetObjectItem(root, "session_id");
     if (cJSON_IsString(session_id)) {
         session_id_ = session_id->valuestring;
@@ -307,17 +342,31 @@ bool SerialProtocol::WriteFrame(uint8_t type, const uint8_t* payload, size_t len
     std::lock_guard<std::recursive_mutex> lock(write_mutex_);
     size_t written = 0;
     int stalled = 0;
+    // Audio frames must never stall the audio task: a dead relay would otherwise block
+    // ~10 s per frame while holding write_mutex_ (review M-2). Upstream's WS SendAudio
+    // returns immediately when the socket is gone; mimic that (drop after ~150 ms).
+    const bool is_audio = (type == kTypeBinary);
+    const TickType_t write_timeout = pdMS_TO_TICKS(is_audio ? 50 : 500);
+    const int max_stalls = is_audio ? 3 : 20;
     while (written < frame.size()) {
         int n = usb_serial_jtag_write_bytes(frame.data() + written, frame.size() - written,
-                                            pdMS_TO_TICKS(500));
+                                            write_timeout);
         if (n > 0) {
             written += static_cast<size_t>(n);
             stalled = 0;
             continue;
         }
-        if (++stalled > 20) {
-            ESP_LOGE(TAG, "serial write stalled at %u/%u bytes", (unsigned)written,
-                     (unsigned)frame.size());
+        if (++stalled > max_stalls) {
+            if (is_audio) {
+                // Throttle: 50 dropped frames (~3 s of audio) between messages.
+                if (++audio_drop_count_ % 50 == 1) {
+                    ESP_LOGW(TAG, "audio frame dropped (%u so far), link stalled",
+                             (unsigned)audio_drop_count_);
+                }
+            } else {
+                ESP_LOGE(TAG, "serial write stalled at %u/%u bytes", (unsigned)written,
+                         (unsigned)frame.size());
+            }
             return false;
         }
     }
@@ -341,8 +390,9 @@ void SerialProtocol::ReadLoop() {
         }
 
         // The relay may start after the board, or restart after a crash: repeat the link
-        // hello until something acknowledges it.
-        if (!link_ack_ && !channel_open_) {
+        // hello until something acknowledges it. Suppressed while OpenAudioChannel owns
+        // the handshake, or every replay makes the relay dial a second websocket (m-7).
+        if (!link_ack_ && !channel_open_ && !open_in_progress_) {
             auto now = std::chrono::steady_clock::now();
             if (now - last_hello_ >= std::chrono::milliseconds(kLinkHelloRetryMs)) {
                 last_hello_ = now;
@@ -350,6 +400,7 @@ void SerialProtocol::ReadLoop() {
             }
         }
     }
+    read_task_ = nullptr;  // lets the destructor know it may tear the group down
 }
 
 void SerialProtocol::Feed(const uint8_t* data, size_t length) {
@@ -377,7 +428,13 @@ void SerialProtocol::Feed(const uint8_t* data, size_t length) {
         }
 
         if (frame_type_ == 0) {
-            frame_type_ = byte;
+            if (byte == 0) {
+                // 0x00 is not a valid frame type; treating the next byte as the type would
+                // decode a malformed frame as a real one (review m-4). Drop the frame.
+                overflow_ = true;
+            } else {
+                frame_type_ = byte;
+            }
             continue;
         }
 
@@ -396,8 +453,10 @@ void SerialProtocol::Feed(const uint8_t* data, size_t length) {
         }
 
         if (frame_payload_.size() >= kMaxFrame) {
-            overflow_ = true;
-            ESP_LOGW(TAG, "frame overflow, dropping it");
+            if (!overflow_) {
+                overflow_ = true;
+                ESP_LOGW(TAG, "frame overflow, dropping it");
+            }
             continue;
         }
         frame_payload_.push_back(byte);
@@ -453,10 +512,10 @@ void SerialProtocol::HandleFrame(uint8_t type, const uint8_t* payload, size_t le
             }
             link_ack_ = ok;
             if (ok) {
-                xEventGroupSetBits(event_group_handle_, SERIAL_PROTOCOL_SERVER_HELLO_EVENT);
+                xEventGroupSetBits(event_group_handle_, SERIAL_PROTOCOL_LINK_ACK_EVENT);
             } else {
                 error_occurred_ = true;
-                xEventGroupSetBits(event_group_handle_, SERIAL_PROTOCOL_SERVER_HELLO_EVENT);
+                xEventGroupSetBits(event_group_handle_, SERIAL_PROTOCOL_LINK_ACK_EVENT);
             }
             break;
         }

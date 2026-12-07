@@ -1124,6 +1124,7 @@ config AUDIO_DEBUG_UDP_SERVER
 config USE_SERIAL_PROTOCOL
     bool "Use the USB serial protocol instead of Wi-Fi"
     default n
+    depends on SOC_USB_SERIAL_JTAG_SUPPORTED
     help
         Talk to the xiaozhi server through a SLIP-framed USB Serial/JTAG link
         (the PC-side relay forwards the frames to the server over WebSocket).
