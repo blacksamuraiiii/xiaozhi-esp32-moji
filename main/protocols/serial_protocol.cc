@@ -166,6 +166,12 @@ bool SerialProtocol::IsAudioChannelOpened() const {
     return channel_open_ && !error_occurred_ && !IsTimeout();
 }
 
+bool SerialProtocol::IsLinkAlive() const {
+    auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - last_incoming_time_);
+    return idle.count() < 20000;
+}
+
 void SerialProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // the relay closes the websocket when it sees the close frame
     if (channel_open_) {

@@ -313,22 +313,37 @@ void Application::Run() {
             // board is USB powered, so liveliness beats power saving.
             // clock_ticks_ resets on every state change, so this counts idle seconds.
             if (GetDeviceState() == kDeviceStateIdle) {
-                static constexpr int kIdleLookSec = 20;         // a new calm face this often
-                static constexpr int kBoredAfterSec = 120;      // one full pool cycle first
-                static constexpr int kSleepingAfterSec = 180;    // 3 minutes -> sleepy
-                static const char* kIdleFaces[] = {
-                    "relaxed", "cool", "funny", "winking", "hi", "laughing",
-                };
-                constexpr int kPoolSize = (int)(sizeof(kIdleFaces) / sizeof(kIdleFaces[0]));
-                static int idle_face_index = 0;
-                if (clock_ticks_ == kSleepingAfterSec) {
-                    display->SetEmotion("sleepy");
-                } else if (clock_ticks_ == kBoredAfterSec) {
-                    display->SetEmotion("bored");
-                } else if (clock_ticks_ > 0 && clock_ticks_ < kBoredAfterSec &&
-                           clock_ticks_ % kIdleLookSec == 0) {
-                    display->SetEmotion(kIdleFaces[idle_face_index]);
-                    idle_face_index = (idle_face_index + 1) % kPoolSize;
+                // 链路掉了（relay/中台没在）就常驻黄圈掉线脸，别让闲置轮播把它盖掉；
+                // relay 每 10 s 一帧 ping，20 s 收不到任何帧才判定掉线。
+                const bool link_alive =
+                    protocol_ == nullptr || protocol_->IsLinkAlive();
+                if (!link_alive) {
+                    if (!link_down_face_) {
+                        link_down_face_ = true;
+                        display->SetEmotion("connecting");
+                    }
+                } else {
+                    if (link_down_face_) {
+                        link_down_face_ = false;
+                        display->SetEmotion("neutral");
+                    }
+                    static constexpr int kIdleLookSec = 20;      // a new calm face this often
+                    static constexpr int kBoredAfterSec = 120;   // one full pool cycle first
+                    static constexpr int kSleepingAfterSec = 180; // 3 minutes -> sleepy
+                    static const char* kIdleFaces[] = {
+                        "relaxed", "cool", "funny", "winking", "hi", "laughing",
+                    };
+                    constexpr int kPoolSize = (int)(sizeof(kIdleFaces) / sizeof(kIdleFaces[0]));
+                    static int idle_face_index = 0;
+                    if (clock_ticks_ == kSleepingAfterSec) {
+                        display->SetEmotion("sleepy");
+                    } else if (clock_ticks_ == kBoredAfterSec) {
+                        display->SetEmotion("bored");
+                    } else if (clock_ticks_ > 0 && clock_ticks_ < kBoredAfterSec &&
+                               clock_ticks_ % kIdleLookSec == 0) {
+                        display->SetEmotion(kIdleFaces[idle_face_index]);
+                        idle_face_index = (idle_face_index + 1) % kPoolSize;
+                    }
                 }
             }
 

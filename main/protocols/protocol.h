@@ -63,6 +63,8 @@ public:
     virtual bool OpenAudioChannel() = 0;
     virtual void CloseAudioChannel(bool send_goodbye = true) = 0;
     virtual bool IsAudioChannelOpened() const = 0;
+    // 链路是否还活着（串口实现看最近一次收到帧的时间；其它传输恒 true）。
+    virtual bool IsLinkAlive() const { return true; }
     virtual bool SendAudio(std::unique_ptr<AudioStreamPacket> packet) = 0;
     // Called in the existing application/network-send context, never a timer callback.
     virtual void ProcessPending() {}

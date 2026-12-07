@@ -45,6 +45,8 @@ public:
     bool OpenAudioChannel() override;
     void CloseAudioChannel(bool send_goodbye = true) override;
     bool IsAudioChannelOpened() const override;
+    // relay 每 10 s 一帧 ping；20 s 内没有任何入向帧就认为链路掉了（relay/中台没在）。
+    bool IsLinkAlive() const override;
     void ProcessPending() override;
 
 private:
