@@ -219,6 +219,7 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
         time_t now = time(NULL);
         struct tm* tm_now = localtime(&now);
         if (tm_now->tm_year >= 2025 - 1900) {
+            time_unset_warned_ = false;
             int cur_min = tm_now->tm_hour * 60 + tm_now->tm_min;
             if (update_all || cur_min != last_displayed_clock_min_) {
                 last_displayed_clock_min_ = cur_min;
@@ -227,7 +228,13 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
                 SetStatus(time_str);
             }
         } else {
-            ESP_LOGW(TAG, "System time not set (tm_year=%d)", tm_now->tm_year);
+            // USB-only builds never run SNTP: without this guard the 1 Hz status tick
+            // logs this warning every second and drowns the relay console.
+            if (!time_unset_warned_) {
+                time_unset_warned_ = true;
+                ESP_LOGW(TAG, "System time not set (tm_year=%d); clock hidden until it is",
+                         tm_now->tm_year);
+            }
         }
     } else {
         // Reset so the clock re-appears immediately when idle resumes.
