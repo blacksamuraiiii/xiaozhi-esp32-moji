@@ -43,6 +43,17 @@ public:
             lv_label_set_text(status_label_, "");
             lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
         }
+        // The top bar is a 50 %-opaque icon strip (network/battery). On a circle it reads
+        // as a stray grey block above the face, and this build has no text at all, so
+        // hide the whole bar instead of only blanking its status label.
+        if (top_bar_ != nullptr) {
+            lv_obj_add_flag(top_bar_, LV_OBJ_FLAG_HIDDEN);
+        }
+        // Same for the chat area: it paints a tinted block over the lower half of the
+        // circle. Nothing in this build renders text, so hide the container itself.
+        if (content_ != nullptr) {
+            lv_obj_add_flag(content_, LV_OBJ_FLAG_HIDDEN);
+        }
         // 由于屏幕是圆的，所以状态栏需要增加左右内边距
         lv_obj_set_style_pad_left(status_bar_, LV_HOR_RES * 0.33, 0);
         lv_obj_set_style_pad_right(status_bar_, LV_HOR_RES * 0.33, 0);
@@ -57,6 +68,13 @@ public:
             lv_label_set_text(status_label_, "");
             lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+
+    // No text on this panel: the chat area is a tinted rectangle that covers the lower
+    // half of the circle, so drop speech/subtitle text instead of drawing bubbles.
+    virtual void SetChatMessage(const char* role, const char* content) override {
+        (void)role;
+        (void)content;
     }
 };
 
