@@ -8,7 +8,9 @@
             "sdkconfig_append": [
                 "CONFIG_USE_SERIAL_PROTOCOL=y",
                 "CONFIG_ESP_CONSOLE_UART_DEFAULT=n",
-                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y"
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_USE_AUDIO_PROCESSOR=n",
+                "CONFIG_SEND_WAKE_WORD_DATA=n"
             ]
         }
     ]
