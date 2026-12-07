@@ -17,6 +17,8 @@
 #include <esp_err.h>
 #include <esp_log.h>
 
+#include <cstdio>
+
 #include <cJSON.h>
 #include <cstring>
 
@@ -51,6 +53,42 @@ SerialProtocol::~SerialProtocol() {
     }
 }
 
+std::recursive_mutex SerialProtocol::write_mutex_;
+
+int SerialProtocol::LogVprintfHook(const char* format, va_list args) {
+    // ESP_LOG output used to race WriteFrame on the shared USB Serial/JTAG endpoint:
+    // a log write landing between two chunks of the same frame splices its bytes into
+    // the payload. The corrupted MCP tools/list response and the garbled audio proved
+    // it in the field (2026-12-07). Every log line now goes out under write_mutex_.
+    char text[512];
+    int n = vsnprintf(text, sizeof(text), format, args);
+    if (n <= 0) {
+        return n;
+    }
+    // Match the console's ONLCR translation so the relay still sees \r\n line ends.
+    char out[768];
+    size_t out_len = 0;
+    for (int i = 0; i < n && out_len + 2 <= sizeof(out); ++i) {
+        if (text[i] == '\n') {
+            out[out_len++] = '\r';
+            out[out_len++] = '\n';
+        } else {
+            out[out_len++] = text[i];
+        }
+    }
+    std::lock_guard<std::recursive_mutex> lock(write_mutex_);
+    size_t written = 0;
+    while (written < out_len) {
+        int w = usb_serial_jtag_write_bytes(out + written, out_len - written,
+                                            pdMS_TO_TICKS(100));
+        if (w <= 0) {
+            break;  // Drop the rest of the line rather than stall the logging task.
+        }
+        written += static_cast<size_t>(w);
+    }
+    return n;
+}
+
 bool SerialProtocol::Start() {
     if (!usb_serial_jtag_is_driver_installed()) {
         usb_serial_jtag_driver_config_t config = {
@@ -68,6 +106,9 @@ bool SerialProtocol::Start() {
         // logs and SLIP frames still share the port the way the relay expects.
         ESP_LOGI(TAG, "reusing the USB Serial/JTAG driver installed by the console");
     }
+
+    // From here on, log writes and frame writes serialise on write_mutex_.
+    esp_log_set_vprintf(&SerialProtocol::LogVprintfHook);
 
     running_ = true;
     ResetDecoder();
@@ -263,7 +304,7 @@ bool SerialProtocol::WriteFrame(uint8_t type, const uint8_t* payload, size_t len
     }
     frame.push_back(kSlipEnd);
 
-    std::lock_guard<std::mutex> lock(write_mutex_);
+    std::lock_guard<std::recursive_mutex> lock(write_mutex_);
     size_t written = 0;
     int stalled = 0;
     while (written < frame.size()) {

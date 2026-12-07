@@ -8,6 +8,7 @@
 #include <freertos/task.h>
 
 #include <atomic>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -60,7 +61,15 @@ private:
 
     EventGroupHandle_t event_group_handle_ = nullptr;
 
-    std::mutex write_mutex_;
+    // ESP_LOG lines and SLIP frames share this USB endpoint: every writer must hold
+    // this lock, or console bytes splice into frame payloads (2026-12-07 field evidence:
+    // log bytes woven through the MCP tools/list JSON; audio frames decoding as noise).
+    // Recursive because WriteFrame's own error logs re-enter through the hook below.
+    static std::recursive_mutex write_mutex_;
+
+    // ESP_LOG funnel: installed in Start(), so log writes take the same lock as frames.
+    static int LogVprintfHook(const char* format, va_list args);
+
     std::atomic<bool> driver_owned_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> channel_open_{false};
