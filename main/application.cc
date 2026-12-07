@@ -301,6 +301,20 @@ void Application::Run() {
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
 
+            // Idle face rotation: after half a minute of idle, cycle a few livelier
+            // faces so the panel reads as alive on the desk (always USB powered).
+            // clock_ticks_ resets on every state change, so this counts idle seconds.
+            if (GetDeviceState() == kDeviceStateIdle &&
+                (clock_ticks_ == 30 || (clock_ticks_ > 30 && (clock_ticks_ - 30) % 15 == 0))) {
+                static const char* kIdleFaces[] = {
+                    "relaxed", "cool", "funny", "winking", "bored", "sleepy",
+                };
+                static int idle_face_index = 0;
+                display->SetEmotion(kIdleFaces[idle_face_index]);
+                idle_face_index = (idle_face_index + 1) %
+                                  (int)(sizeof(kIdleFaces) / sizeof(kIdleFaces[0]));
+            }
+
             // Print debug info every 10 seconds
             if (clock_ticks_ % 10 == 0) {
                 SystemInfo::PrintHeapStats();
@@ -1071,12 +1085,16 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING);
-            display->SetEmotion("neutral");
+            // A wake word always passes through here: a happy face acknowledges the
+            // wake while the welcome line plays, until the listening face takes over.
+            display->SetEmotion("happy");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
-            display->SetEmotion("neutral");
+            // A dedicated listening face tells the user the mic is open; "neutral" here
+            // made the panel look dead between the wake and the first reply.
+            display->SetEmotion("listening");
 
             // Make sure the audio processor is running
             if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
