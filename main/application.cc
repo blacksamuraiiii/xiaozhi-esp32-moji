@@ -1094,9 +1094,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     protocol_->SendWakeWordDetected(wake_word);
     SetListeningMode(GetDefaultListeningMode());
 #else
-    // Set flag to play popup sound after state changes to listening
-    // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
-    play_popup_on_listening_ = true;
+    // 本地唤醒回应：先播「我在」。进 Listening 后麦会等播放排空再开
+    // （pending_listening_start_），避免把自己的声音当用户输入送去 ASR。
+    audio_service_.PlaySound(Lang::Sounds::OGG_WAKE_REPLY);
     SetListeningMode(GetDefaultListeningMode());
 #endif
 }
