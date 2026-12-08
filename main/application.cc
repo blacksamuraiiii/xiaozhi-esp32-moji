@@ -767,8 +767,16 @@ void Application::InitializeProtocol() {
         } else if (strcmp(type->valuestring, "llm") == 0) {
             auto emotion = cJSON_GetObjectItem(root, "emotion");
             if (cJSON_IsString(emotion)) {
-                Schedule([display, emotion_str = std::string(emotion->valuestring)]() {
-                    display->SetEmotion(emotion_str.c_str());
+                Schedule([this, display, emotion_str = std::string(emotion->valuestring)]() {
+                    // 状态脸不当作“本轮情绪”：播报期间盖 speaking，说完再回到这里记下的表情。
+                    if (emotion_str != "thinking" && emotion_str != "speaking" &&
+                        emotion_str != "listening" && emotion_str != "connecting" &&
+                        emotion_str != "disconnected") {
+                        pending_emotion_ = emotion_str;
+                    }
+                    if (GetDeviceState() != kDeviceStateSpeaking) {
+                        display->SetEmotion(emotion_str.c_str());
+                    }
                 });
             }
         } else if (strcmp(type->valuestring, "mcp") == 0) {
@@ -1114,8 +1122,11 @@ void Application::HandleStateChangedEvent() {
             if (last_error_message_.empty()) {
                 display->SetStatus(Lang::Strings::STANDBY);
                 display->ClearChatMessages();  // Clear messages first
-                display->SetEmotion(
-                    "neutral");  // Then set emotion (wechat mode checks child count)
+                // 播报结束回到本轮表情（excited/silly/shocked…），没有才用 neutral；
+                // 闲置轮播会在 20 s 后自然接管。
+                display->SetEmotion(pending_emotion_.empty()
+                                        ? "neutral"
+                                        : pending_emotion_.c_str());
             }
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
@@ -1150,6 +1161,9 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateSpeaking:
             display->SetStatus(Lang::Strings::SPEAKING);
+            // TTS 播放期间统一显示 speaking 脸；本轮情绪已记在 pending_emotion_，
+            // 播完回到 Idle/Listening 时再显示。
+            display->SetEmotion("speaking");
 
             if (listening_mode_ != kListeningModeRealtime) {
                 audio_service_.EnableVoiceProcessing(false);
